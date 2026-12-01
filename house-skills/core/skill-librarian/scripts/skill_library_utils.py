@@ -37,7 +37,6 @@ DEFAULT_LIFECYCLE_CONFIG = {
     "promotion": {
         "min_use_count": 3,
         "recent_use_within_days": 14,
-        "auto_promote_eligible": False,
     },
     "archive": {
         "hard_delete_enabled": False,

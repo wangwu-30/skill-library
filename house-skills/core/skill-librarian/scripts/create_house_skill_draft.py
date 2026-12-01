@@ -4,15 +4,20 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import json
 import re
+import tempfile
 from pathlib import Path
 
 import yaml
+from audit_house_skills import audit_skill
+from skill_derivation import Derivation, collect_sources, render_body
 from skill_library_utils import (
     METADATA_SCHEMA_VERSION,
     default_skill_version,
     load_lifecycle_config,
     locate_library_root,
+    resolve_relative_path,
     write_json,
 )
 
@@ -176,6 +181,7 @@ def create_draft(
     ttl_days: int | None,
     context: str,
     source_summary: str,
+    recipe: Derivation | None = None,
 ) -> Path:
     root = root.resolve()
     if not (root / "catalog" / "tracked_repos.json").is_file():
@@ -185,7 +191,7 @@ def create_draft(
     source_note = validate_single_line(source_note, "source note", 1024)
     if len(context) > 20_000 or len(source_summary) > 20_000:
         raise ValueError("context and source summary must each be at most 20000 characters")
-    skill_dir = root / "house-skills" / "young" / skill_name
+    skill_dir = resolve_relative_path(root, Path("house-skills/young") / skill_name)
     if skill_dir.exists():
         raise FileExistsError(f"Destination already exists: {skill_dir}")
 
@@ -196,14 +202,6 @@ def create_draft(
     now = dt.datetime.now(dt.UTC)
     expires_at = now + dt.timedelta(days=ttl)
 
-    write_text(
-        skill_dir / "SKILL.md", build_skill_md(skill_name, description, context, source_summary)
-    )
-    write_text(skill_dir / "agents" / "openai.yaml", build_openai_yaml(skill_name, description))
-    write_text(
-        skill_dir / "references" / "source-notes.md",
-        f"# Source Notes\n\n- Reason: {source_note}\n- Created from: local skill consultation gap\n",
-    )
     metadata = {
         "schema_version": METADATA_SCHEMA_VERSION,
         "version": default_skill_version("young"),
@@ -230,7 +228,38 @@ def create_draft(
             "notes": source_note,
         },
     }
-    write_json(skill_dir / "metadata.json", metadata)
+    source_notes = (
+        f"# Source Notes\n\n- Reason: {source_note}\n- Created from: local skill consultation gap\n"
+    )
+    if recipe is not None:
+        if recipe.name != skill_name or recipe.description != description:
+            raise ValueError("recipe identity must match draft name and description")
+        parents = collect_sources(root, recipe.sources)
+        metadata["derives_from"] = {"sources": parents}
+        metadata["source"]["kind"] = "derived"
+        metadata["source"]["author"] = "host-agent"
+        metadata["source"]["notes"] = recipe.observation
+        source_notes = f"# Source Notes\n\n{recipe.observation}\n"
+        for parent in parents:
+            source_notes += "\n- " + json.dumps(parent, ensure_ascii=False)
+        header = yaml_document({"name": skill_name, "description": description})
+        body = f"---\n{header}\n---\n\n" + render_body(recipe)
+    else:
+        body = build_skill_md(skill_name, description, context, source_summary)
+
+    skill_dir.parent.mkdir(parents=True, exist_ok=True)
+    # Stage outside indexed directories. Readers can only discover complete skills.
+    with tempfile.TemporaryDirectory(dir=skill_dir.parent.parent) as temporary:
+        staged = Path(temporary) / skill_name
+        write_text(staged / "SKILL.md", body)
+        write_text(staged / "agents/openai.yaml", build_openai_yaml(skill_name, description))
+        write_text(staged / "references/source-notes.md", source_notes)
+        write_json(staged / "metadata.json", metadata)
+        if recipe is not None:
+            issues = audit_skill(staged, root, check_freshness=False)
+            if issues:
+                raise ValueError("; ".join(issues))
+        staged.rename(skill_dir)
     return skill_dir
 
 

@@ -10,7 +10,7 @@ metadata and a non-expired, non-archived lifecycle, but no reviewed-core hash.
 A matching young skill returns `reuse-young-reference` and **REFERENCE ONLY — not an
 executable instruction**. Newly created drafts carry the same warning. Reuse records
 hub-mode usage only when `--allow-writes` is enabled. Creation also requires the caller's
-`allow_temporary=True`, and occurs only if no eligible core or young candidate fits.
+`allow_temporary=True`, and rechecks for an eligible fit. A host can explicitly cite a matching parent for specialization; other eligible fits still take precedence.
 The existing core response decision remains `reuse-existing-skill` for client compatibility.
 
 ## Scoring
@@ -51,8 +51,7 @@ Fields:
 - `creator: {type: null, version: null}`.
 - `eval_gate: {status: null, score: null, run_id: null}`.
 
-The creator and eval_gate fields are **reserved for a future skill-compiler and
-eval-gate create path**. No compiler, gate, or evaluation is implemented here.
+On structured creation, `creator` records `{"type":"host-derivation","version":1}` and `eval_gate.status` records `structure-passed`. Other requests retain the null defaults. Behavioral evidence comes from the separate [evaluation run](derive-and-evaluate.md).
 Validation failures and requests that raise before a decision are recorded as no-fit;
 this four-value decision schema is not an error-status schema.
 

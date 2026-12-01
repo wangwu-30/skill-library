@@ -1,6 +1,6 @@
 ---
 name: skill-librarian
-description: Search, recommend, refresh, and lifecycle-manage the local skill library. Use when the user needs the best existing skill for a task, a catalog refresh, repository triage, or a promotion/archive decision for house skills.
+description: Search, recommend, refresh, and lifecycle-manage the local skill library. Use when the user needs the best existing skill for a task, a catalog refresh, a reusable workflow derived from observed work, or a promotion/archive decision backed by task evidence.
 ---
 
 # Purpose
@@ -94,6 +94,12 @@ uv run --frozen python house-skills/core/skill-librarian/scripts/gc_young_skills
 12. Keep telemetry out of skill bodies:
     retrieval counting belongs in the managing agent layer, not inside `SKILL.md`.
 13. When operating the MCP entrypoint, retain stdio as the default and use standard Streamable HTTP only on loopback. Streamable HTTP is deliberately stateless; select JSON or SSE POST responses according to the client. Keep write mode off, and use an SSH tunnel or same-host TLS/authenticating reverse proxy for remote access. Treat `--auth-token-env` as a pre-shared-token gate, not OAuth.
+
+### Derive and evaluate a workflow
+
+Consult `skill_request(intent)` first. Reuse a suitable reviewed skill. For a recurring gap, distill the steps that changed the outcome on the actual task. Pass the same intent, `allow_temporary=true`, and a `derivation` with a narrow name and description, necessary inputs, ordered workflow, output, observable validation, and the observation that motivated it. List the library-relative `SKILL.md` paths of any sources actually adapted. For an intentional specialization, cite the matching parent and give the child a distinct name and narrower trigger. A write-enabled server records their revisions and publishes the result in `young`. Keep one-off work in the task.
+
+Evaluate the draft with held-out positive and negative requests and paired baseline/assisted outputs from the same input. From the repository root run `uv run --frozen python house-skills/core/skill-librarian/scripts/evaluate_house_skill.py --root . <name> --record`. The repository guide at `docs/derive-and-evaluate.md` gives the case layout and file formats. Inspect incorrect routes and failed output checks before editing the trigger or the workflow. The embedded payload hash identifies which revision the outputs exercised. Review promotion after passing evidence and repeated successful use. Explicit promotion and code-owner payload approval are separate actions.
 
 ## Output Contract
 

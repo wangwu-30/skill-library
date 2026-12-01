@@ -7,7 +7,7 @@ import shutil
 from pathlib import Path
 
 from skill_consult import resolve_skill
-from skill_library_utils import iso_now, locate_library_root, read_json, write_json
+from skill_library_utils import iso_now, library_lock, locate_library_root, read_json, write_json
 
 
 def parse_args() -> argparse.Namespace:
@@ -63,8 +63,19 @@ def promote_skill(root: Path, identifier: str, reason: str) -> Path:
     stage = stage_for_path(root, skill_dir)
     if stage != "young":
         raise ValueError(f"only young skills can be promoted; got stage={stage}")
+    metadata = read_json(skill_dir / "metadata.json")
+    if metadata.get("source", {}).get("kind") == "derived":
+        from evaluate_house_skill import evaluate
+
+        report = evaluate(root, skill_dir)
+        if report["status"] != "passed":
+            raise ValueError(f"promotion needs passing current evidence: {report['status']}")
     target = move_skill(root, skill_dir, "core")
-    update_metadata(target, "core", "stable", "promotion_reason", reason)
+    try:
+        update_metadata(target, "core", "stable", "promotion_reason", reason)
+    except (ValueError, OSError):
+        target.rename(skill_dir)
+        raise
     return target
 
 
@@ -83,14 +94,15 @@ def archive_skill(root: Path, identifier: str, reason: str) -> Path:
 def main() -> int:
     args = parse_args()
     root = locate_library_root(args.root, Path(__file__))
-    if args.action == "promote":
-        target = promote_skill(root, args.identifier, args.reason)
-        print(f"Promoted skill to {target.relative_to(root)}")
-        return 0
-    if args.action == "archive":
-        target = archive_skill(root, args.identifier, args.reason)
-        print(f"Archived skill to {target.relative_to(root)}")
-        return 0
+    with library_lock(root):
+        if args.action == "promote":
+            target = promote_skill(root, args.identifier, args.reason)
+            print(f"Promoted skill to {target.relative_to(root)}")
+            return 0
+        if args.action == "archive":
+            target = archive_skill(root, args.identifier, args.reason)
+            print(f"Archived skill to {target.relative_to(root)}")
+            return 0
     raise AssertionError(args.action)
 
 

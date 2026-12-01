@@ -6,8 +6,7 @@
   },
   "promotion": {
     "min_use_count": 3,
-    "recent_use_within_days": 14,
-    "auto_promote_eligible": false
+    "recent_use_within_days": 14
   },
   "archive": {
     "hard_delete_enabled": false,

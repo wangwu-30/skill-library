@@ -6,7 +6,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 dependencies = [
-  "filelock==3.32.4",
+  "filelock==4.2.1",
   "mcp==1.30.0",
   # 2.15.0 emits an upstream incomplete FastMCP lifespan annotation warning.
   "pydantic-settings==2.15.0",

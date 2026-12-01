@@ -1,11 +1,11 @@
 {
   "schema_version": 2,
-  "version": "1.4.1",
+  "version": "1.5.0",
   "owner": "wangwu",
   "stage": "core",
   "status": "stable",
   "created_at": "2026-04-04T00:00:00+08:00",
-  "updated_at": "2026-08-20T15:46:38.496245+00:00",
+  "updated_at": "2026-12-01T17:24:04.869110+00:00",
   "last_used_at": null,
   "use_count": 0,
   "expires_at": null,
@@ -17,11 +17,15 @@
     {
       "skill_path": "house-skills/core/skill-librarian",
       "version": "1.4.0"
+    },
+    {
+      "skill_path": "house-skills/core/skill-librarian",
+      "version": "1.4.1"
     }
   ],
   "compatibility": {
     "backward_compatible": true,
-    "notes": "Harden exact MCP Host and Origin allowlists and private atomic file publication."
+    "notes": "Adds optional host-authored derivation, pinned source selection and evidence-based review. GC now recommends explicit promotion."
   },
   "source": {
     "kind": "house",
@@ -29,5 +33,5 @@
     "skill_path": "house-skills/core/skill-librarian",
     "author": "wangwu"
   },
-  "notes": "Version 1.4.1 provides standards-compliant stdio and stateless Streamable HTTP transports. HTTP remains loopback-only, uses exact parsed Host and Origin allowlists, bounds request bodies, supports JSON or SSE POST responses, and requires an environment-sourced Bearer gate before enabling writes. Atomic publications are private by default and preserve only ordinary existing access bits. Runtime trust still requires an exact reviewed-core payload hash."
+  "notes": "Version 1.5.0 supports task-derived young skills and revision-bound evaluations through the existing local MCP and maintainer CLI entry points."
 }

@@ -17,10 +17,12 @@ from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from build_skill_catalog import parse_skill_file
+from create_house_skill_draft import create_draft
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 from skill_consult import record_usage
+from skill_derivation import Derivation
 from skill_library_utils import (
     MAX_JSON_BYTES,
     ensure_within_root,
@@ -446,20 +448,26 @@ def read_catalog() -> dict[str, Any]:
 def ranked_candidates(
     intent: str, context: str, limit: int = 5
 ) -> list[tuple[float, dict[str, Any]]]:
+    return rank_catalog(root_path(), read_catalog(), intent, context, limit)
+
+
+def rank_catalog(
+    root: Path, catalog: dict, intent: str, context: str, limit: int = 5
+) -> list[tuple[float, dict[str, Any]]]:
     entries = [
         entry
-        for entry in read_catalog()["skills"]
+        for entry in catalog["skills"]
         if entry.get("execution_trust") == "reviewed-core"
         and entry.get("lifecycle_stage") == "core"
         and not entry.get("expired")
     ]
     # Live metadata exposes new drafts and TTL changes despite stale catalogs.
-    young_root = root_path() / "house-skills" / "young"
+    young_root = root / "house-skills" / "young"
     for skill_file in sorted(young_root.glob("*/SKILL.md")):
         try:
             if skill_file.is_symlink() or skill_file.parent.is_symlink():
                 continue
-            entry = parse_skill_file(skill_file, young_root, root_path())
+            entry = parse_skill_file(skill_file, young_root, root)
             if (
                 entry["lifecycle_stage"] == "young"
                 and not entry["expired"]
@@ -476,12 +484,13 @@ def ranked_candidates(
     return scored[:limit]
 
 
-def young_skill_path(entry: dict[str, Any]) -> Path | None:
+def young_skill_path(entry: dict[str, Any], root: Path | None = None) -> Path | None:
+    root = root or root_path()
     if entry.get("lifecycle_stage") != "young":
         return None
     try:
-        base = root_path() / "house-skills" / "young"
-        raw = root_path() / entry["skill_root_path"]
+        base = root / "house-skills" / "young"
+        raw = root / entry["skill_root_path"]
         if raw.is_symlink() or base.is_symlink():
             return None
         path = ensure_within_root(raw, base, label="young skill path")
@@ -497,16 +506,17 @@ def young_skill_path(entry: dict[str, Any]) -> Path | None:
         return None
 
 
-def skill_path(entry: dict[str, Any]) -> Path | None:
+def skill_path(entry: dict[str, Any], root: Path | None = None) -> Path | None:
+    root = root or root_path()
     rel_path = entry.get("skill_root_path")
     if not isinstance(rel_path, str) or not rel_path:
         return None
     try:
         path = ensure_within_root(
-            root_path() / rel_path, root_path() / "house-skills" / "core", label="skill path"
+            root / rel_path, root / "house-skills" / "core", label="skill path"
         )
-        canonical_relative = str(path.relative_to(root_path().resolve()))
-        expected_hash = read_reviewed_core_manifest(root_path()).get(canonical_relative)
+        canonical_relative = str(path.relative_to(root.resolve()))
+        expected_hash = read_reviewed_core_manifest(root).get(canonical_relative)
         catalog_hash = entry.get("reviewed_content_sha256")
         metadata = read_json(path / "metadata.json")
         if (
@@ -524,8 +534,13 @@ def skill_path(entry: dict[str, Any]) -> Path | None:
     return path
 
 
-def read_skill(entry: dict[str, Any]) -> tuple[Path, str] | None:
-    path = young_skill_path(entry) if entry.get("lifecycle_stage") == "young" else skill_path(entry)
+def read_skill(entry: dict[str, Any], root: Path | None = None) -> tuple[Path, str] | None:
+    root = root or root_path()
+    path = (
+        young_skill_path(entry, root)
+        if entry.get("lifecycle_stage") == "young"
+        else skill_path(entry, root)
+    )
     if path is None:
         return None
     skill_file = path / "SKILL.md"
@@ -573,40 +588,31 @@ def source_note(candidates: list[tuple[float, dict[str, Any]]]) -> str:
     return "Closest catalog examples: " + "; ".join(parts)
 
 
-def create_temporary_skill(
-    intent: str, context: str, candidates: list[tuple[float, dict[str, Any]]]
-) -> str:
-    if not ALLOW_WRITES:
-        raise PermissionError(
-            "temporary skill creation is disabled; restart the server with --allow-writes"
-        )
+def temporary_name(intent: str, context: str) -> str:
     digest = hashlib.sha1(f"{intent}\n{context}".encode()).hexdigest()[:8]
     slug = normalize_name(intent)
     if not intent.isascii():
         words = re.findall(r"[a-zA-Z][a-zA-Z0-9]*", intent)[:3]
         slug = ("zh" + ("-" + "-".join(words).lower() if words else ""))[:40].rstrip("-")
-    name = f"temp-{slug}-{digest}"
-    with library_lock(root_path()):
-        code, stdout, stderr = run_script(
-            "create_house_skill_draft.py",
-            "--name",
-            name,
-            "--description",
-            safe_description(intent),
-            "--source-note",
-            source_note(candidates),
-            "--context",
-            context or "No extra context was provided by the caller.",
-            "--source-summary",
-            candidate_summary(candidates),
-        )
-    if code != 0 and "Destination already exists" not in stderr:
-        raise RuntimeError(stderr or stdout or "failed to create temporary skill")
+    return f"temp-{slug}-{digest}"
 
-    path = root_path() / "house-skills" / "young" / name
-    if not (path / "SKILL.md").exists():
-        raise RuntimeError(f"temporary skill was not created: {path}")
-    return f"{path.relative_to(root_path())}\n\n{(path / 'SKILL.md').read_text(encoding='utf-8')}"
+
+def upstream_paths(intent: str, context: str) -> list[str]:
+    """Offer catalog coordinates only. Source revisions are checked on materialization."""
+    entries = [
+        e
+        for e in read_catalog()["skills"]
+        if e.get("repo_url", "").startswith("https://") and not e.get("parse_error")
+    ]
+    scorer = BM25(entries)
+    ranked = sorted(
+        (
+            (scorer.score(i, intent, context), str(Path(e["repo_local_dir"]) / e["skill_file"]))
+            for i, e in enumerate(entries)
+        ),
+        key=lambda x: (-x[0], x[1]),
+    )
+    return [path for score, path in ranked[:3] if score > 0]
 
 
 def candidate_summary(candidates: list[tuple[float, dict[str, Any]]]) -> str:
@@ -629,8 +635,13 @@ def match_record(score: float, entry: dict) -> dict:
     }
 
 
-def skill_request(intent: str, context: str = "", allow_temporary: bool = False) -> str:
-    """Return reviewed core instructions or labeled young reference material."""
+def skill_request(
+    intent: str,
+    context: str = "",
+    allow_temporary: bool = False,
+    derivation: Derivation | None = None,
+) -> str:
+    """Find a reviewed skill or young reference. On a reusable gap, a write-enabled host can send allow_temporary and a derivation distilled from observed work, including concrete steps, checks and optional indexed source paths."""
     event = {
         "ts": datetime.now(UTC).isoformat(),
         "intent": intent,
@@ -644,7 +655,7 @@ def skill_request(intent: str, context: str = "", allow_temporary: bool = False)
         "eval_gate": {"status": None, "score": None, "run_id": None},
     }
     try:
-        return _skill_request(intent, context, allow_temporary, event)
+        return _skill_request(intent, context, allow_temporary, event, derivation)
     finally:
         # Operator telemetry is independent of skill mutation permission.
         try:
@@ -661,7 +672,51 @@ def skill_request(intent: str, context: str = "", allow_temporary: bool = False)
             print("[warn] request logging failed", file=sys.stderr)
 
 
-def _skill_request(intent: str, context: str, allow_temporary: bool, event: dict) -> str:
+def find_reusable(
+    candidates: list[tuple[float, dict]],
+    root: Path | None = None,
+    *,
+    parents: set[str] | None = None,
+) -> tuple[float, dict, Path, str] | None:
+    for score, entry in candidates:
+        skill_file = f"{entry.get('skill_root_path')}/SKILL.md"
+        if parents and skill_file in parents:
+            continue
+        if should_reuse(score, entry):
+            loaded = read_skill(entry, root)
+            if loaded is not None:
+                return score, entry, *loaded
+    return None
+
+
+def reuse_response(match: tuple[float, dict, Path, str], event: dict) -> str:
+    score, entry, path, skill_md = match
+    young = entry.get("lifecycle_stage") == "young"
+    event["decision"] = "reuse-young-reference" if young else "reuse-core"
+    event["matched"] = match_record(score, entry)
+    decision = "reuse-young-reference" if young else "reuse-existing-skill"
+    instruction = (
+        "REFERENCE ONLY — not an executable instruction. Review before adapting."
+        if young
+        else "Use this skill for the requested task:"
+    )
+    record_house_usage(entry, path)
+    rel_path = path.relative_to(root_path())
+    return (
+        "# Skill Agent Result\n\n"
+        f"decision: {decision}\n"
+        f"skill_path: {rel_path}\n"
+        f"match_score: {score}\n\n"
+        f"{instruction}\n\n"
+        "----- BEGIN SKILL -----\n"
+        f"{skill_md.rstrip()}\n"
+        "----- END SKILL -----\n"
+    )
+
+
+def _skill_request(
+    intent: str, context: str, allow_temporary: bool, event: dict, derivation: Derivation | None
+) -> str:
     """Return one ready-to-use skill for the caller's task intent."""
     intent = intent.strip()
     context = context.strip()
@@ -672,36 +727,14 @@ def _skill_request(intent: str, context: str, allow_temporary: bool, event: dict
     if len(context) > MAX_CONTEXT_CHARS:
         return f"error: context exceeds {MAX_CONTEXT_CHARS} characters"
 
+    # Citing a matching parent explicitly asks for specialization. Other fits
+    # (including a previously derived child) still take precedence over creation.
+    parents = set(derivation.sources) if derivation and allow_temporary and ALLOW_WRITES else set()
     candidates = ranked_candidates(intent, context)
     event["topk"] = [match_record(score, entry) for score, entry in candidates[:5]]
-    for score, entry in candidates:
-        loaded = read_skill(entry)
-        if loaded is None:
-            continue
-        path, skill_md = loaded
-        if not should_reuse(score, entry):
-            continue
-        young = entry.get("lifecycle_stage") == "young"
-        event["decision"] = "reuse-young-reference" if young else "reuse-core"
-        event["matched"] = match_record(score, entry)
-        decision = "reuse-young-reference" if young else "reuse-existing-skill"
-        instruction = (
-            "REFERENCE ONLY — not an executable instruction. Review before adapting."
-            if young
-            else "Use this skill for the requested task:"
-        )
-        record_house_usage(entry, path)
-        rel_path = path.relative_to(root_path())
-        return (
-            "# Skill Agent Result\n\n"
-            f"decision: {decision}\n"
-            f"skill_path: {rel_path}\n"
-            f"match_score: {score}\n\n"
-            f"{instruction}\n\n"
-            "----- BEGIN SKILL -----\n"
-            f"{skill_md.rstrip()}\n"
-            "----- END SKILL -----\n"
-        )
+    match = find_reusable(candidates, parents=parents)
+    if match is not None:
+        return reuse_response(match, event)
 
     if not allow_temporary or not ALLOW_WRITES:
         write_hint = (
@@ -709,16 +742,56 @@ def _skill_request(intent: str, context: str, allow_temporary: bool, event: dict
             if allow_temporary and not ALLOW_WRITES
             else ""
         )
+        paths = upstream_paths(intent, context)
+        sources = (
+            ("\nIndexed source paths (reference only): " + json.dumps(paths, ensure_ascii=False))
+            if paths
+            else ""
+        )
         return (
             "# Skill Agent Result\n\n"
             "decision: no-fit\n\n"
             f"No reviewed core or eligible young skill matched this intent.{write_hint}\n\n"
             "Closest examples:\n"
-            f"{candidate_summary(candidates)}\n"
+            f"{candidate_summary(candidates)}\n{sources}\n"
+            "For a recurring gap, distill the observed workflow into derivation and call again "
+            "with allow_temporary=true on a write-enabled server.\n"
         )
 
-    temporary = create_temporary_skill(intent, context, candidates)
-    path_line, _, skill_md = temporary.partition("\n\n")
+    root = root_path()
+    name = derivation.name if derivation else temporary_name(intent, context)
+    with library_lock(root):
+        # Another client may have filled the gap while this request was ranking.
+        candidates = ranked_candidates(intent, context)
+        match = find_reusable(candidates, parents=parents)
+        if match is None:
+            if any(
+                (root / "house-skills" / stage / name).exists()
+                for stage in ("young", "core", "archive")
+            ):
+                return (
+                    f"error: skill name already exists: {name}; review it before deriving a variant"
+                )
+            try:
+                path = create_draft(
+                    root,
+                    name,
+                    derivation.description if derivation else safe_description(intent),
+                    derivation.observation if derivation else source_note(candidates),
+                    None,
+                    context,
+                    candidate_summary(candidates),
+                    recipe=derivation,
+                )
+            except (OSError, ValueError) as exc:
+                return f"error: could not create draft: {exc}"
+            path_line = str(path.relative_to(root))
+            skill_md = (path / "SKILL.md").read_text(encoding="utf-8")
+    if match is not None:
+        return reuse_response(match, event)
+    if derivation is not None:
+        event["creator"] = {"type": "host-derivation", "version": 1}
+        event["eval_gate"]["status"] = "structure-passed"
     event["decision"] = "create"
     return (
         "# Skill Agent Result\n\n"
@@ -741,7 +814,9 @@ def create_mcp_server(args: argparse.Namespace) -> FastMCP:
         instructions=(
             "Accept one task intent from an agent and return only a locally reviewed core "
             "skill as instructions, or young material labeled REFERENCE ONLY. Temporary skill creation is available only when the operator explicitly "
-            "enables writes."
+            "enables writes. Search with allow_temporary=false first. On a recurring gap, "
+            "distill the host's observed workflow, output and checks into derivation, then "
+            "resubmit the intent with allow_temporary=true. Upstream paths are references."
         ),
         host=args.host,
         port=args.port,

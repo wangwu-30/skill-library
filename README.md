@@ -57,7 +57,7 @@ Start from [examples/mcp-client-config.json](examples/mcp-client-config.json), r
 The server exposes one tool:
 
 ```text
-skill_request(intent, context="", allow_temporary=false)
+skill_request(intent, context="", allow_temporary=false, derivation=null)
 ```
 
 Smoke-test the integration by asking the client to list MCP tools and then call `skill_request` with `intent="Find a skill for maintaining this skill catalog"`. A healthy server returns either `decision: reuse-existing-skill` with a path under `house-skills/core`, or `decision: no-fit`. It may also return `decision: reuse-young-reference` with a young skill clearly labeled REFERENCE ONLY, never executable instructions. Upstream text is not returned.
@@ -74,6 +74,12 @@ uv run --frozen python house-skills/core/skill-librarian/scripts/skill_mcp_serve
 Connect to `http://127.0.0.1:8000/mcp`. The endpoint implements MCP initialization, capability negotiation, tool discovery and invocation, and protocol-version headers. It uses the protocol's stateless mode so long-running services do not accumulate resident sessions; POST responses can be JSON or SSE. It validates Host and Origin headers and limits request bodies. It deliberately refuses non-loopback binds; use an SSH tunnel or a same-host TLS/authenticating reverse proxy for remote access. See [Agent Usage](docs/agent-usage.md#streamable-http) for authentication and deployment details.
 
 See [Agent Usage](docs/agent-usage.md) for client behavior, troubleshooting, and a manual launch check.
+
+## From a task to a reusable skill
+
+On a recurring retrieval miss, the host can submit the workflow it actually used, its inputs, output checks and source paths through the same MCP tool. The server records source versions and publishes an auditable young reference. A maintainer can then replay held-out requests against the production router, compare baseline and assisted outputs, and use the resulting evidence in lifecycle review.
+
+Follow the [warehouse recount walkthrough](docs/derive-and-evaluate.md) for a complete request, evaluation files, exit codes and promotion steps.
 
 ## Optional Upstream References
 

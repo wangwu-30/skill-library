@@ -35,7 +35,11 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Clone missing repositories and check out only their locked commits",
     )
-    parser.add_argument(
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument(
+        "--repo", metavar="ID", help="Verify or synchronize just this tracked repository"
+    )
+    scope.add_argument(
         "--update-lock",
         action="store_true",
         help="Explicitly query remote HEADs and update the lock file for review",
@@ -236,13 +240,17 @@ def inspect_repo(root: Path, repo: dict, lock: dict | None = None, sync: bool = 
     return result
 
 
-def refresh_repositories(root: Path, pull: bool = False, sync: bool | None = None) -> list[dict]:
+def refresh_repositories(
+    root: Path, pull: bool = False, sync: bool | None = None, repo_id: str | None = None
+) -> list[dict]:
     do_sync = pull if sync is None else sync
+    repos = read_tracked_repos(root)
+    if repo_id is not None:
+        repos = [repo for repo in repos if repo.get("id") == repo_id]
+        if not repos:
+            raise ValueError(f"unknown tracked repository: {repo_id}")
     locks = read_lock(root)
-    return [
-        inspect_repo(root, repo, locks.get(repo.get("id")), do_sync)
-        for repo in read_tracked_repos(root)
-    ]
+    return [inspect_repo(root, repo, locks.get(repo.get("id")), do_sync) for repo in repos]
 
 
 def update_lock(root: Path) -> list[str]:
@@ -323,7 +331,10 @@ def main() -> int:
         if not errors:
             print("Updated tracked_repos.lock.json; review and commit the proposed SHAs.")
         return 1 if errors else 0
-    results = refresh_repositories(root, sync=args.sync)
+    try:
+        results = refresh_repositories(root, sync=args.sync, repo_id=args.repo)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
     for result in results:
         print(format_result(result, pull=args.sync))
     summary = summarize_results(results)

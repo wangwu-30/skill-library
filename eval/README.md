@@ -20,6 +20,8 @@ Evaluation artifacts should always declare their mode:
 
 `manual-seeded` artifacts are useful for examples and templates, but they are not enough for promotion decisions by themselves.
 
+Use [the executable evaluation workflow](../docs/derive-and-evaluate.md#run-a-comparison) to replay held-out routes and compare real output pairs. The optional `checks.json` in each output case defines repeatable acceptance checks and identifies the tested payload.
+
 ## Layout
 
 ```text

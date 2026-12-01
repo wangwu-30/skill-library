@@ -140,7 +140,7 @@ def render_memory_entry(report: dict) -> str:
             f"(generated `{catalog['generated_at']}`)"
         ),
         (
-            f"- Lifecycle: `promoted={lifecycle['promoted']}`, "
+            f"- Lifecycle: `review_promotion={lifecycle['review_promotion']}`, `promoted={lifecycle['promoted']}`, "
             f"`archived={lifecycle['archived']}`, `kept={lifecycle['kept']}`, "
             f"`ttl_days={lifecycle['ttl_days']}`, "
             f"`promote_min_uses={lifecycle['promote_min_uses']}`, "
@@ -195,7 +195,7 @@ def print_report(report: dict, memory_path: Path, json_path: Path) -> None:
     )
     print(
         "Lifecycle: "
-        f"promoted={lifecycle['promoted']}, "
+        f"review_promotion={lifecycle['review_promotion']}, promoted={lifecycle['promoted']}, "
         f"archived={lifecycle['archived']}, "
         f"kept={lifecycle['kept']}, "
         f"auto_promote={str(lifecycle['auto_promote']).lower()}, "

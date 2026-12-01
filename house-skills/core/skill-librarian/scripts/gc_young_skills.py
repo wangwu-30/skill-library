@@ -9,11 +9,13 @@ from pathlib import Path
 
 from skill_library_utils import (
     iso_now,
+    library_lock,
     load_lifecycle_config,
     locate_library_root,
     now_utc,
     parse_datetime,
     read_json,
+    skill_content_sha256,
     usage_counts_available,
     usage_tracking_mode,
     write_json,
@@ -44,7 +46,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--apply",
         action="store_true",
-        help="Apply archive and promotion moves instead of reporting only",
+        help="Apply configured archive moves; promotion recommendations always require explicit review",
     )
     return parser.parse_args()
 
@@ -93,13 +95,10 @@ def review_young_skills(
         if promote_recent_days is not None
         else int(lifecycle_config["promotion"]["recent_use_within_days"])
     )
-    auto_promote = bool(lifecycle_config["promotion"]["auto_promote_eligible"])
     auto_archive = bool(lifecycle_config["young"]["auto_archive_expired"])
     young_root = root / "house-skills" / "young"
-    core_root = root / "house-skills" / "core"
     archive_root = root / "house-skills" / "archive"
     archive_root.mkdir(parents=True, exist_ok=True)
-    core_root.mkdir(parents=True, exist_ok=True)
 
     results: list[dict] = []
     summary = {
@@ -110,7 +109,8 @@ def review_young_skills(
         "ttl_days": ttl_days,
         "promote_min_uses": promote_min_uses,
         "promote_recent_days": promote_recent_days,
-        "auto_promote": auto_promote,
+        "auto_promote": False,
+        "review_promotion": 0,
         "auto_archive": auto_archive,
     }
     now = now_utc()
@@ -148,8 +148,18 @@ def review_young_skills(
         result["usage_mode"] = usage_mode
         result["expires_at"] = expires_at.isoformat()
 
+        review = read_json(root / "eval/results" / f"{skill_dir.name}.json")
+        quality = "not-evaluated"
+        if review:
+            quality = (
+                review.get("status", "insufficient")
+                if review.get("payload_sha256") == skill_content_sha256(skill_dir)
+                else "stale"
+            )
+        result["evaluation"] = quality
         promotable = (
-            auto_promote
+            quality == "passed"
+            and expires_at > now
             and usage_counts_available(metadata)
             and use_count >= promote_min_uses
             and last_used_at is not None
@@ -158,22 +168,9 @@ def review_young_skills(
         expired = auto_archive and expires_at <= now
 
         if promotable:
-            if apply:
-                destination = core_root / skill_dir.name
-                if destination.exists():
-                    raise SystemExit(f"Promotion target already exists: {destination}")
-                moved_dir = move_skill(skill_dir, destination)
-                moved_metadata_path = moved_dir / "metadata.json"
-                moved_metadata = read_json(moved_metadata_path)
-                moved_metadata["stage"] = "core"
-                moved_metadata["status"] = "stable"
-                moved_metadata["expires_at"] = None
-                moved_metadata["promoted_at"] = iso_now()
-                moved_metadata["updated_at"] = moved_metadata["promoted_at"]
-                write_json(moved_metadata_path, moved_metadata)
-            result["action"] = "promote"
+            result["action"] = "review-promotion"
             results.append(result)
-            summary["promoted"] += 1
+            summary["review_promotion"] += 1
             continue
 
         if expired:
@@ -208,20 +205,21 @@ def review_young_skills(
 def main() -> int:
     args = parse_args()
     root = locate_library_root(args.root, Path(__file__))
-    results, summary = review_young_skills(
-        root,
-        ttl_days=args.ttl_days,
-        promote_min_uses=args.promote_min_uses,
-        promote_recent_days=args.promote_recent_days,
-        apply=args.apply,
-    )
+    with library_lock(root):
+        results, summary = review_young_skills(
+            root,
+            ttl_days=args.ttl_days,
+            promote_min_uses=args.promote_min_uses,
+            promote_recent_days=args.promote_recent_days,
+            apply=args.apply,
+        )
 
     for result in results:
         if result["action"] == "skip":
             print(f"SKIP  {result['skill_name']}: {result['error']}")
-        elif result["action"] == "promote":
+        elif result["action"] == "review-promotion":
             print(
-                f"PROMOTE {result['skill_name']}: "
+                f"REVIEW PROMOTION {result['skill_name']}: "
                 f"usage_mode={result['usage_mode']}, use_count={result['use_count']}"
             )
         elif result["action"] == "archive":
@@ -230,7 +228,7 @@ def main() -> int:
             print(
                 f"KEEP   {result['skill_name']}: "
                 f"usage_mode={result['usage_mode']}, "
-                f"use_count={result['use_count']}, expires_at={result['expires_at']}"
+                f"use_count={result['use_count']}, expires_at={result['expires_at']}, evaluation={result['evaluation']}"
             )
 
     print(

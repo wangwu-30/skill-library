@@ -2,6 +2,8 @@
 
 The supported agent interfaces are MCP stdio and standard Streamable HTTP. Stdio remains the default. Both disable skill mutations by default and return executable instructions only for skills that the catalog marks `reviewed-core`. A path under `house-skills/core/` is necessary but not sufficient: the current deterministic payload SHA-256 must also match the code-reviewed entry in `catalog/reviewed_core.lock.json`. Upstream mirrors, `young` drafts, unlisted core skills, and changed core payloads remain reference material.
 
+For host-authored procedures, source lineage and evaluation, see [Derive and evaluate](derive-and-evaluate.md).
+
 ## Install
 
 From the repository root, verify Git, Python 3.11+, and uv, then install the locked environment:
@@ -93,7 +95,7 @@ The server may build the ignored catalog files on first use. It must not return 
 ## Tool Contract
 
 ```text
-skill_request(intent, context="", allow_temporary=false)
+skill_request(intent, context="", allow_temporary=false, derivation=null)
 ```
 
 - `intent` is required and limited to 2,000 characters.
